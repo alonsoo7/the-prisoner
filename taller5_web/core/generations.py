@@ -1,15 +1,35 @@
-"""All 5 Taller 5 agent generations, non-stationary rivals, and custom strategy builders."""
+"""Constructores de estrategias personalizadas, sandbox AST y plantillas para el laboratorio web.
+
+Las 6 generaciones principales del proyecto viven en `ipd.agents` y se reexportan aquí por
+conveniencia para el motor web (`engine.py`).
+"""
 
 from __future__ import annotations
 
+import ast
+import functools
 import math
 import random
-from typing import Any, Callable
+import sys
+from pathlib import Path
+from typing import Any
 
 import axelrod as axl
 import numpy as np
 
-from ipd_mdp import (
+ROOT_DIR = Path(__file__).resolve().parents[2]
+if str(ROOT_DIR) not in sys.path:
+    sys.path.insert(0, str(ROOT_DIR))
+
+from ipd.agents import (
+    CloudMiope,
+    EmpiricalPolicyAgent,
+    ExpectimaxMarkovAgent,
+    ForgettingTransitionRLAgent,
+    RulitoBellman,
+    SafeUCBForgettingRLAgent,
+)
+from ipd.mdp import (
     ACTION_C,
     ACTION_D,
     ACTIONS,
@@ -18,490 +38,12 @@ from ipd_mdp import (
     PAYOFF,
     STATE_MAP,
     STATES,
+    STATES_TUP,
     UNIFORM_PRIOR_P,
     build_mdp_transition_matrix,
     solve_bellman,
 )
-from agents import (
-    EmpiricalPolicyAgent,
-    ForgettingTransitionRLAgent,
-)
-from plot_learning import CooperateThenDefect, ThreePhaseRival
-
-STATES_TUP = [(C, C), (C, D), (D, C), (D, D)]
-
-
-class CloudMiope(axl.Player):
-    """Etapa I (Taller IV, Sección 7 — Cloud): Frecuentista miope (gamma = 0) con exploración alternante de 10 turnos."""
-
-    name = "1. Cloud (Miope g=0)"
-    classifier = {
-        "memory_depth": float("inf"),
-        "stochastic": False,
-        "makes_use_of": set(),
-        "long_run_time": False,
-        "inspects_source": False,
-        "manipulates_source": False,
-        "manipulates_state": False,
-    }
-
-    def __init__(
-        self,
-        exploration_turns: int = 10,
-        player_name: str | None = None,
-        record_trace: bool = False,
-    ):
-        super().__init__()
-        self.exploration_turns = int(exploration_turns)
-        self.record_trace = bool(record_trace)
-        if player_name is not None:
-            self.name = player_name
-        self.reset_counts()
-
-    def reset_counts(self) -> None:
-        self.counts = {s: {C: 0, D: 0} for s in STATES_TUP}
-        self.prev_state = None
-        self.trace_log: list[dict[str, Any]] = []
-
-    def reset(self) -> None:
-        super().reset()
-        self.reset_counts()
-
-    def _p_vec(self) -> list[float]:
-        out = []
-        for s in STATES_TUP:
-            tot = self.counts[s][C] + self.counts[s][D]
-            out.append((self.counts[s][C] / tot) if tot > 0 else 0.5)
-        return out
-
-    def strategy(self, opponent: axl.Player) -> axl.Action:
-        t = len(self.history)
-        if t == 0:
-            self.reset_counts()
-            if self.record_trace:
-                self.trace_log.append(
-                    {
-                        "kind": "cloud",
-                        "p_state": self._p_vec(),
-                        "q_c": 1.5,
-                        "q_d": 3.0,
-                        "delta_q_state": [-1.5] * 4,
-                        "policy": [ACTION_C, ACTION_C, ACTION_C, ACTION_C],
-                        "phase": "apertura",
-                    }
-                )
-            return C
-
-        curr = (self.history[-1], opponent.history[-1])
-        if self.prev_state is not None:
-            self.counts[self.prev_state][opponent.history[-1]] += 1
-        self.prev_state = curr
-
-        p_vec = self._p_vec()
-        tot = self.counts[curr][C] + self.counts[curr][D]
-        p_c = (self.counts[curr][C] / tot) if tot > 0 else 0.5
-        q_c = 3.0 * p_c
-        q_d = 4.0 * p_c + 1.0
-
-        if t < self.exploration_turns:
-            act = C if t % 2 == 0 else D
-            phase = "exploracion"
-        else:
-            act = C if q_c >= q_d else D
-            phase = "explotacion_miope"
-
-        if self.record_trace:
-            dq = [3.0 * p - (4.0 * p + 1.0) for p in p_vec]
-            pol = [ACTION_C if d >= 0 else ACTION_D for d in dq]
-            self.trace_log.append(
-                {
-                    "kind": "cloud",
-                    "p_state": p_vec,
-                    "q_c": float(q_c),
-                    "q_d": float(q_d),
-                    "delta_q_state": [float(d) for d in dq],
-                    "policy": pol,
-                    "phase": phase,
-                }
-            )
-        return act
-
-
-class RulitoBellman(axl.Player):
-    """Etapa II (Taller IV, Sección 8 — Rulito): Agente 1-Step Lookahead (gamma = 0.90) con transición no condicionada P(O_t | s_{t-1})."""
-
-    name = "2. Rulito (1-Step g=0.90)"
-    classifier = {
-        "memory_depth": float("inf"),
-        "stochastic": False,
-        "makes_use_of": set(),
-        "long_run_time": False,
-        "inspects_source": False,
-        "manipulates_source": False,
-        "manipulates_state": False,
-    }
-
-    def __init__(
-        self,
-        gamma: float = 0.90,
-        exploration_turns: int = 10,
-        player_name: str | None = None,
-        record_trace: bool = False,
-    ):
-        super().__init__()
-        self.gamma = float(gamma)
-        self.exploration_turns = int(exploration_turns)
-        self.record_trace = bool(record_trace)
-        if player_name is not None:
-            self.name = player_name
-        self.reset_counts()
-
-    def reset_counts(self) -> None:
-        self.counts = {s: {C: 0, D: 0} for s in STATES_TUP}
-        self.prev_state = None
-        self.trace_log: list[dict[str, Any]] = []
-
-    def reset(self) -> None:
-        super().reset()
-        self.reset_counts()
-
-    def _p_coop(self, s: tuple[axl.Action, axl.Action]) -> float:
-        tot = self.counts[s][C] + self.counts[s][D]
-        return (self.counts[s][C] / tot) if tot > 0 else 0.5
-
-    def _q_pair(self, s: tuple[axl.Action, axl.Action]) -> tuple[float, float]:
-        p_c = self._p_coop(s)
-        p_d = 1.0 - p_c
-        v_next = {st: 4.0 * self._p_coop(st) + 1.0 for st in STATES_TUP}
-        q_c = p_c * (3.0 + self.gamma * v_next[(C, C)]) + p_d * (0.0 + self.gamma * v_next[(C, D)])
-        q_d = p_c * (5.0 + self.gamma * v_next[(D, C)]) + p_d * (1.0 + self.gamma * v_next[(D, D)])
-        return float(q_c), float(q_d)
-
-    def strategy(self, opponent: axl.Player) -> axl.Action:
-        t = len(self.history)
-        if t == 0:
-            self.reset_counts()
-            if self.record_trace:
-                self.trace_log.append(
-                    {
-                        "kind": "rulito",
-                        "p_state": [0.5, 0.5, 0.5, 0.5],
-                        "q_c": 4.2,
-                        "q_d": 5.7,
-                        "delta_q_state": [-1.5] * 4,
-                        "policy": [ACTION_D] * 4,
-                        "phase": "apertura",
-                    }
-                )
-            return C
-
-        curr = (self.history[-1], opponent.history[-1])
-        if self.prev_state is not None:
-            self.counts[self.prev_state][opponent.history[-1]] += 1
-        self.prev_state = curr
-
-        q_c, q_d = self._q_pair(curr)
-        if t < self.exploration_turns:
-            act = C if t % 2 == 0 else D
-            phase = "exploracion"
-        else:
-            act = C if q_c >= q_d else D
-            phase = "lookahead_1step"
-
-        if self.record_trace:
-            p_vec = [self._p_coop(s) for s in STATES_TUP]
-            dqs = []
-            pol = []
-            for st in STATES_TUP:
-                qc_s, qd_s = self._q_pair(st)
-                dqs.append(float(qc_s - qd_s))
-                pol.append(ACTION_C if qc_s >= qd_s else ACTION_D)
-            self.trace_log.append(
-                {
-                    "kind": "rulito",
-                    "p_state": p_vec,
-                    "q_c": q_c,
-                    "q_d": q_d,
-                    "delta_q_state": dqs,
-                    "policy": pol,
-                    "phase": phase,
-                }
-            )
-        return act
-
-
-class ExpectimaxMarkovAgent(axl.Player):
-    """
-    Etapa III: Agente Expectimax (Gary, H=2, 16 hojas, gamma=0.90) con heurística terminal de
-    Cadena de Markov Bellman cerrada (I - gamma P_TFT)^{-1} P_TFT R.
-    """
-
-    name = "3. Expectimax H=2 + Markov"
-    classifier = {
-        "memory_depth": float("inf"),
-        "stochastic": False,
-        "makes_use_of": set(),
-        "long_run_time": False,
-        "inspects_source": False,
-        "manipulates_source": False,
-        "manipulates_state": False,
-    }
-    R_VEC = np.array([3.0, 0.0, 5.0, 1.0], dtype=np.float64)
-
-    def __init__(
-        self,
-        horizon: int = 2,
-        gamma: float = 0.90,
-        use_markov_leaves: bool = True,
-        player_name: str | None = None,
-        record_trace: bool = False,
-    ):
-        super().__init__()
-        self.horizon = int(horizon)
-        self.gamma = float(gamma)
-        self.use_markov_leaves = bool(use_markov_leaves)
-        self.record_trace = bool(record_trace)
-        if player_name is not None:
-            self.name = player_name
-        self.reset_learning()
-
-    def reset_learning(self) -> None:
-        self.counts = {s: {C: 0, D: 0} for s in STATES_TUP}
-        self.last_state = None
-        self.prev_state = None
-        self.trace_log: list[dict[str, Any]] = []
-
-    def reset(self) -> None:
-        super().reset()
-        self.reset_learning()
-
-    def get_strategy_vector_E(self) -> dict[tuple[axl.Action, axl.Action], float]:
-        E = {}
-        for s in STATES_TUP:
-            n_c = self.counts[s][C]
-            n_d = self.counts[s][D]
-            total = n_c + n_d
-            E[s] = (n_c / total) if total > 0 else 0.0
-        return E
-
-    def observe_and_update_E(self, opponent: axl.Player) -> None:
-        if not self.history or not opponent.history:
-            return
-        current_obs = (self.history[-1], opponent.history[-1])
-        opp_response = opponent.history[-1]
-        if self.last_state is not None:
-            self.counts[self.last_state][opp_response] += 1
-        else:
-            self.counts[(C, C)][opp_response] += 1
-        self.last_state = current_obs
-        self.prev_state = current_obs
-
-    def build_markov_transition_matrix(self, E: dict) -> np.ndarray:
-        p_cc, p_cd, p_dc, p_dd = E[(C, C)], E[(C, D)], E[(D, C)], E[(D, D)]
-        return np.array(
-            [
-                [p_cc, 1.0 - p_cc, 0.0, 0.0],
-                [0.0, 0.0, p_cd, 1.0 - p_cd],
-                [p_dc, 1.0 - p_dc, 0.0, 0.0],
-                [0.0, 0.0, p_dd, 1.0 - p_dd],
-            ],
-            dtype=np.float64,
-        )
-
-    def solve_bellman_markov_leaves(self, E: dict) -> tuple[dict, list[float]]:
-        if not self.use_markov_leaves:
-            zeros = {s: 0.0 for s in STATES_TUP}
-            return zeros, [0.0, 0.0, 0.0, 0.0]
-        P = self.build_markov_transition_matrix(E)
-        I_minus_gamma_P = np.eye(4, dtype=np.float64) - self.gamma * P
-        v_markov = np.linalg.solve(I_minus_gamma_P, P @ self.R_VEC)
-        gamma_H = self.gamma**self.horizon
-        leaf_h = {STATES_TUP[i]: float(gamma_H * v_markov[i]) for i in range(4)}
-        return leaf_h, [float(x) for x in v_markov]
-
-    def _expectimax_a_star(
-        self,
-        depth: int,
-        current_state: tuple[axl.Action, axl.Action],
-        g_accum: float,
-        discount_step: float,
-        E: dict,
-        leaf_h: dict,
-    ) -> float:
-        if depth == self.horizon:
-            if self.use_markov_leaves:
-                return (1.0 - self.gamma) * (g_accum + leaf_h[current_state])
-            norm_denom = (1.0 - self.gamma**self.horizon) / (1.0 - self.gamma)
-            return g_accum / norm_denom
-
-        p_c = E[current_state]
-        p_d = 1.0 - p_c
-        next_disc = discount_step * self.gamma
-
-        val_cc = self._expectimax_a_star(depth + 1, (C, C), g_accum + discount_step * 3.0, next_disc, E, leaf_h)
-        val_cd = self._expectimax_a_star(depth + 1, (C, D), g_accum + discount_step * 0.0, next_disc, E, leaf_h)
-        exp_c = p_c * val_cc + p_d * val_cd
-
-        val_dc = self._expectimax_a_star(depth + 1, (D, C), g_accum + discount_step * 5.0, next_disc, E, leaf_h)
-        val_dd = self._expectimax_a_star(depth + 1, (D, D), g_accum + discount_step * 1.0, next_disc, E, leaf_h)
-        exp_d = p_c * val_dc + p_d * val_dd
-
-        return exp_c if exp_c >= exp_d else exp_d
-
-    def _evaluate_root_detailed(self, state, E: dict, leaf_h: dict) -> dict[str, Any]:
-        p_c = float(E[state])
-        p_d = 1.0 - p_c
-        val_cc = float(self._expectimax_a_star(1, (C, C), 3.0, self.gamma, E, leaf_h))
-        val_cd = float(self._expectimax_a_star(1, (C, D), 0.0, self.gamma, E, leaf_h))
-        val_dc = float(self._expectimax_a_star(1, (D, C), 5.0, self.gamma, E, leaf_h))
-        val_dd = float(self._expectimax_a_star(1, (D, D), 1.0, self.gamma, E, leaf_h))
-        f_c = p_c * val_cc + p_d * val_cd
-        f_d = p_c * val_dc + p_d * val_dd
-        return {
-            "p_c": round(p_c, 4),
-            "p_d": round(p_d, 4),
-            "val_cc": round(val_cc, 4),
-            "val_cd": round(val_cd, 4),
-            "val_dc": round(val_dc, 4),
-            "val_dd": round(val_dd, 4),
-            "f_c": round(float(f_c), 4),
-            "f_d": round(float(f_d), 4),
-        }
-
-    def _evaluate_root(self, state, E: dict, leaf_h: dict) -> tuple[float, float]:
-        det = self._evaluate_root_detailed(state, E, leaf_h)
-        return det["f_c"], det["f_d"]
-
-    def _build_h2_tree_snapshot(self, state, E: dict, leaf_h: dict) -> dict[str, Any]:
-        """Build complete explicit H=2 Expectimax tree (root -> 4 depth-1 MAX -> 16 leaves)."""
-        st_lbl = lambda tup: f"{tup[0].name}{tup[1].name}"
-        r_map = {(C, C): 3.0, (C, D): 0.0, (D, C): 5.0, (D, D): 1.0}
-        p0 = float(E[state])
-        norm = (1.0 - self.gamma) if self.use_markov_leaves else (1.0 - self.gamma) / max(1e-9, 1.0 - self.gamma**2)
-
-        level1_nodes = []
-        for s1 in STATES_TUP:
-            r1 = r_map[s1]
-            p1 = float(E[s1])
-            leaves = []
-            f_exact = []
-            for s2 in STATES_TUP:
-                r2 = r_map[s2]
-                g_val = r1 + self.gamma * r2
-                h_val = float(leaf_h[s2]) if self.use_markov_leaves else 0.0
-                f_val = norm * (g_val + h_val)
-                f_exact.append(f_val)
-                leaves.append(
-                    {
-                        "s2": st_lbl(s2),
-                        "g": round(float(g_val), 2),
-                        "h": round(float(h_val), 2),
-                        "f": round(float(f_val), 3),
-                    }
-                )
-            exp_c = p1 * f_exact[0] + (1.0 - p1) * f_exact[1]
-            exp_d = p1 * f_exact[2] + (1.0 - p1) * f_exact[3]
-            chosen_l1 = "C" if exp_c >= exp_d else "D"
-            val_l1 = exp_c if exp_c >= exp_d else exp_d
-            level1_nodes.append(
-                {
-                    "s1": st_lbl(s1),
-                    "r1": int(r1),
-                    "p_c": round(p1, 3),
-                    "exp_c": round(float(exp_c), 3),
-                    "exp_d": round(float(exp_d), 3),
-                    "chosen": chosen_l1,
-                    "val": round(float(val_l1), 3),
-                    "leaves": leaves,
-                }
-            )
-
-        return {
-            "root_state": st_lbl(state),
-            "p_c": round(p0, 3),
-            "level1": level1_nodes,
-        }
-
-    def _snapshot_counts(self) -> list[list[int]]:
-        return [[int(self.counts[s][C]), int(self.counts[s][D])] for s in STATES_TUP]
-
-    def strategy(self, opponent: axl.Player) -> axl.Action:
-        if len(self.history) == 0:
-            self.reset_learning()
-            if self.record_trace:
-                self.trace_log.append(
-                    {
-                        "kind": "gary",
-                        "turn": 1,
-                        "is_opening": True,
-                        "current_state": None,
-                        "updated_state": None,
-                        "opp_observed": None,
-                        "counts": self._snapshot_counts(),
-                        "E": [0.0, 0.0, 0.0, 0.0],
-                        "v_markov": [0.0, 0.0, 0.0, 0.0],
-                        "leaf_h": [0.0, 0.0, 0.0, 0.0],
-                        "p_c": 0.0,
-                        "p_d": 1.0,
-                        "val_cc": 3.0,
-                        "val_cd": 0.0,
-                        "val_dc": 5.0,
-                        "val_dd": 1.0,
-                        "f_c": 3.0,
-                        "f_d": 1.0,
-                        "chosen": "C",
-                        "delta_q_state": [2.0, 0.0, 0.0, 0.0],
-                        "policy": [ACTION_C, ACTION_D, ACTION_C, ACTION_D],
-                    }
-                )
-            return C
-
-        prev_before_obs = self.last_state
-        opp_resp = opponent.history[-1]
-        updated_bucket = prev_before_obs if prev_before_obs is not None else (C, C)
-        self.observe_and_update_E(opponent)
-        E_t = self.get_strategy_vector_E()
-        leaf_h, v_markov = self.solve_bellman_markov_leaves(E_t)
-        root_det = self._evaluate_root_detailed(self.last_state, E_t, leaf_h)
-        f_c, f_d = root_det["f_c"], root_det["f_d"]
-        chosen = C if f_c >= f_d else D
-
-        if self.record_trace:
-            dqs = []
-            pol = []
-            for st in STATES_TUP:
-                fc_s, fd_s = self._evaluate_root(st, E_t, leaf_h)
-                dqs.append(round(float(fc_s - fd_s), 4))
-                pol.append(ACTION_C if fc_s >= fd_s else ACTION_D)
-            st_lbl = lambda tup: f"{tup[0].name}{tup[1].name}" if tup is not None else None
-            tree_h2 = self._build_h2_tree_snapshot(self.last_state, E_t, leaf_h) if self.horizon == 2 else None
-            self.trace_log.append(
-                {
-                    "kind": "gary",
-                    "turn": len(self.history) + 1,
-                    "is_opening": False,
-                    "current_state": st_lbl(self.last_state),
-                    "updated_state": st_lbl(updated_bucket),
-                    "opp_observed": opp_resp.name,
-                    "counts": self._snapshot_counts(),
-                    "E": [round(float(E_t[s]), 4) for s in STATES_TUP],
-                    "v_markov": [round(float(v), 4) for v in v_markov],
-                    "leaf_h": [round(float(leaf_h[s]), 4) for s in STATES_TUP],
-                    "p_c": root_det["p_c"],
-                    "p_d": root_det["p_d"],
-                    "val_cc": root_det["val_cc"],
-                    "val_cd": root_det["val_cd"],
-                    "val_dc": root_det["val_dc"],
-                    "val_dd": root_det["val_dd"],
-                    "f_c": f_c,
-                    "f_d": f_d,
-                    "chosen": chosen.name,
-                    "delta_q_state": dqs,
-                    "policy": pol,
-                    "tree_h2": tree_h2,
-                }
-            )
-        return chosen
+from ipd.rivals import CooperateThenDefect, ThreePhaseRival
 
 
 class CustomMemory1Agent(axl.Player):
@@ -616,13 +158,14 @@ class CustomPhaseRival(axl.Player):
         return C
 
 
-def compile_custom_python_strategy(code: str, display_name: str | None = None) -> tuple[type[axl.Player], str]:
-    """
-    Compila código Python enviado por el usuario buscando una subclase de axelrod.Player.
-    Bloquea imports peligrosos de sistema/red para mantener una ejecución limpia y segura.
-    """
-    import ast
+def compile_custom_python_strategy(
+    code: str,
+    display_name: str | None = None,
+) -> tuple[type[axl.Player], str]:
+    """Compila código Python enviado por el usuario buscando una subclase de `axelrod.Player`.
 
+    Valida el AST para bloquear imports y atributos internos restringidos.
+    """
     if len(code) > 16384:
         raise ValueError("Código demasiado extenso (máximo 16 KB).")
 
@@ -632,14 +175,36 @@ def compile_custom_python_strategy(code: str, display_name: str | None = None) -
         raise ValueError(f"Error de sintaxis en la estrategia: {exc}") from exc
 
     forbidden_names = {
-        "__import__", "__builtins__", "__loader__", "__spec__", "__subclasses__",
-        "eval", "exec", "compile", "open", "getattr", "setattr", "delattr",
-        "hasattr", "globals", "locals", "vars", "dir", "type", "object",
-        "breakpoint", "input", "memoryview", "classmethod", "staticmethod",
+        "__import__",
+        "__builtins__",
+        "__loader__",
+        "__spec__",
+        "__subclasses__",
+        "eval",
+        "exec",
+        "compile",
+        "open",
+        "getattr",
+        "setattr",
+        "delattr",
+        "hasattr",
+        "globals",
+        "locals",
+        "vars",
+        "dir",
+        "type",
+        "object",
+        "breakpoint",
+        "input",
+        "memoryview",
+        "classmethod",
+        "staticmethod",
     }
     for node in ast.walk(tree):
         if isinstance(node, (ast.Import, ast.ImportFrom)):
-            raise ValueError("Los imports no están permitidos; axl, np, math y random ya están disponibles.")
+            raise ValueError(
+                "Los imports no están permitidos; axl, np, math y random ya están disponibles."
+            )
         if isinstance(node, ast.Name) and node.id in forbidden_names:
             raise ValueError(f"Identificador restringido no permitido: '{node.id}'")
         if isinstance(node, ast.Attribute):
@@ -715,12 +280,7 @@ def compile_custom_python_strategy(code: str, display_name: str | None = None) -
         for obj in namespace.values()
         if isinstance(obj, type)
         and issubclass(obj, axl.Player)
-        and obj
-        not in (
-            axl.Player,
-            EmpiricalPolicyAgent,
-            ForgettingTransitionRLAgent,
-        )
+        and obj not in (axl.Player, EmpiricalPolicyAgent, ForgettingTransitionRLAgent)
         and getattr(obj, "__module__", "") != "axelrod.player"
     ]
     if not found_classes:
@@ -730,8 +290,6 @@ def compile_custom_python_strategy(code: str, display_name: str | None = None) -
     inst = cls()
     final_name = display_name.strip() if display_name and display_name.strip() else str(inst.name)
 
-    # Ensure clone() works cleanly with no-arg init and preserves display_name
-    import functools
     orig_init = cls.__init__
 
     @functools.wraps(orig_init)
@@ -899,3 +457,19 @@ PYTHON_TEMPLATES: dict[str, dict[str, str]] = {
 ''',
     },
 }
+
+__all__ = [
+    "CloudMiope",
+    "CooperateThenDefect",
+    "CustomMemory1Agent",
+    "CustomPhaseRival",
+    "EmpiricalPolicyAgent",
+    "ExpectimaxMarkovAgent",
+    "ForgettingTransitionRLAgent",
+    "PYTHON_TEMPLATES",
+    "RulitoBellman",
+    "STATES_TUP",
+    "SafeUCBForgettingRLAgent",
+    "ThreePhaseRival",
+    "compile_custom_python_strategy",
+]

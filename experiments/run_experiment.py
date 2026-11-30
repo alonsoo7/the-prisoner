@@ -1,15 +1,24 @@
-"""End-to-end experiment: Empirical 8-context Frequency Table + Bellman + Forgetting MDP RL."""
+"""Experimento integral del Taller 5: Tabla empírica 8x4 + Bellman + RL con factor de olvido."""
 
+from __future__ import annotations
+
+import argparse
+import sys
 from pathlib import Path
+
 import matplotlib
 
 matplotlib.use("Agg")
+import axelrod as axl
 import matplotlib.pyplot as plt
 import numpy as np
-import axelrod as axl
 
-from agents import EmpiricalPolicyAgent, ForgettingTransitionRLAgent
-from ipd_mdp import (
+ROOT_DIR = Path(__file__).resolve().parents[1]
+if str(ROOT_DIR) not in sys.path:
+    sys.path.insert(0, str(ROOT_DIR))
+
+from ipd.agents import EmpiricalPolicyAgent, ForgettingTransitionRLAgent
+from ipd.mdp import (
     ACTION_C,
     ACTION_D,
     ACTION_LABELS,
@@ -295,8 +304,20 @@ def save_summary_plot(
     plt.close(fig)
 
 
-def main() -> None:
-    """Run full Frequency Table + Bellman + Forgetting Transition RL experiment."""
+def main(output_dir: Path | None = None) -> None:
+    """Ejecuta el experimento completo y guarda `resultados_experimento.png`."""
+    if output_dir is None:
+        parser = argparse.ArgumentParser(description="Experimento integral Taller 5 (MDP + Mitcha).")
+        parser.add_argument(
+            "--output-dir",
+            type=Path,
+            default=ROOT_DIR / "assets" / "figures",
+            help="Directorio donde guardar resultados_experimento.png",
+        )
+        args = parser.parse_args()
+        output_dir = args.output_dir
+    output_dir.mkdir(parents=True, exist_ok=True)
+
     gamma = 0.90
     initial_count = 2.0
     default_lambda = 0.90
@@ -401,7 +422,7 @@ def main() -> None:
         "Fija\n(eta=0)": (row_stage1["mean_norm"], row_stage1["std_norm"], row_stage1["rank"]),
         "Tit For\nTat": (row_tft["mean_norm"], row_tft["std_norm"], row_tft["rank"]),
     }
-    out_plot = Path(__file__).resolve().parent / "resultados_experimento.png"
+    out_plot = output_dir / "resultados_experimento.png"
     save_summary_plot(freq, bellman, defector_trace, comparison, out_plot)
     print(f"\nGrafico guardado en: {out_plot}")
 

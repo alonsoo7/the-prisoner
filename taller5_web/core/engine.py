@@ -31,10 +31,12 @@ CORE_DIR = Path(__file__).resolve().parent
 APP_DIR = CORE_DIR.parent
 ROOT_DIR = APP_DIR.parent
 
+if str(ROOT_DIR) not in sys.path:
+    sys.path.insert(0, str(ROOT_DIR))
 if str(CORE_DIR) not in sys.path:
     sys.path.insert(0, str(CORE_DIR))
 
-from ipd_mdp import (
+from ipd.mdp import (
     ACTION_C,
     ACTION_D,
     ACTION_LABELS,
@@ -44,6 +46,7 @@ from ipd_mdp import (
     PAYOFF,
     STATE_MAP,
     STATES,
+    STATES_TUP,
     UNIFORM_PRIOR_P,
     BellmanResult,
     FrequencyTableResult,
@@ -53,30 +56,30 @@ from ipd_mdp import (
     compute_cumulative_avg_scores,
     solve_bellman,
 )
-from agents import (
+from ipd.agents import (
+    CloudMiope,
     EmpiricalPolicyAgent,
+    ExpectimaxMarkovAgent,
     ForgettingTransitionRLAgent,
+    RulitoBellman,
+    SafeUCBForgettingRLAgent,
 )
-from plot_learning import (
+from ipd.rivals import (
     CooperateThenDefect,
     ThreePhaseRival,
     rolling_round_scores,
 )
 from generations import (
-    CloudMiope,
     CustomMemory1Agent,
     CustomPhaseRival,
-    ExpectimaxMarkovAgent,
     PYTHON_TEMPLATES,
-    RulitoBellman,
-    STATES_TUP,
     compile_custom_python_strategy,
 )
 
-CUSTOM_STRATEGIES_PATH = APP_DIR / "custom_strategies.json"
-FREQ_CACHE_PATH = APP_DIR / "freq_cache.json"
-RING_CACHE_PATH = APP_DIR / "axelrod_ring_cache.json"
-PAPER_TOURNAMENTS_JSON = ROOT_DIR / "tournaments_10seeds_and_harper.json"
+CUSTOM_STRATEGIES_PATH = APP_DIR / "data" / "custom_strategies.json"
+FREQ_CACHE_PATH = APP_DIR / "data" / "freq_cache.json"
+RING_CACHE_PATH = APP_DIR / "data" / "axelrod_ring_cache.json"
+PAPER_TOURNAMENTS_JSON = ROOT_DIR / "data" / "tournaments_10seeds_and_harper.json"
 
 _PLAY_SESSIONS: dict[str, dict[str, Any]] = {}
 _PLAY_LOCK = threading.Lock()
@@ -1510,10 +1513,12 @@ def run_h2h_matrix(strategy_ids: list[str], turns: int = 200, seed: int = 42) ->
 
 
 def load_verified_paper_tournaments() -> dict[str, Any] | None:
-    if not get_script_output(PAPER_TOURNAMENTS_JSON.name).exists():
+    generated = _SCRIPT_OUTPUT_DIR / PAPER_TOURNAMENTS_JSON.name
+    target = generated if generated.is_file() else PAPER_TOURNAMENTS_JSON
+    if not target.exists():
         return None
     try:
-        return json.loads(get_script_output(PAPER_TOURNAMENTS_JSON.name).read_text(encoding="utf-8"))
+        return json.loads(target.read_text(encoding="utf-8"))
     except Exception:
         return None
 
@@ -1803,40 +1808,16 @@ ALLOWED_OUTPUT_IMAGES = {
 }
 
 EXECUTABLE_SCRIPTS: dict[str, dict[str, Any]] = {
-    "test_ipd.py": {
-        "path": ROOT_DIR / "test_ipd.py",
-        "description": "Suite oficial de 8 pruebas unitarias: invariantes 8×4, Bellman (<=1e-6), agentes Taller IV, olvido exponencial y adaptación.",
-        "cli": "python3 -m unittest test_ipd.py -v",
-        "cmd": [sys.executable, "-u", "-m", "unittest", "test_ipd.py", "-v"],
-        "est": "~0.1 s",
-        "outputs": [],
-    },
-    "plot_learning.py": {
-        "path": ROOT_DIR / "plot_learning.py",
-        "description": "Simula rivales no estacionarios (CooperateThenDefect, ThreePhaseRival), imprime trazas y genera curvas RL.",
-        "cli": "python3 plot_learning.py",
-        "cmd": [sys.executable, "-u", "plot_learning.py"],
-        "est": "~2 s",
-        "outputs": ["aprendizaje_olvido.png", "aprendizaje_detalle_rl.png"],
-    },
-    "run_experiment.py": {
-        "path": ROOT_DIR / "run_experiment.py",
-        "description": "Experimento completo: tabla empírica 8×4 (173,130 transiciones), Bellman, traza Defector y barrido λ en Axelrod 1980.",
-        "cli": "python3 run_experiment.py",
-        "cmd": [sys.executable, "-u", "run_experiment.py"],
-        "est": "~10 s",
-        "outputs": ["resultados_experimento.png"],
-    },
-    "ipd_mdp.py": {
-        "path": ROOT_DIR / "ipd_mdp.py",
-        "description": "Modelo MDP 8×4, recolección empírica de frecuencias y solver Value Iteration de Bellman.",
-        "cli": "python3 -c \"import ipd_mdp as m; f=m.collect_frequency_table(m.build_training_pool()); b=m.solve_bellman(f.p_coop); ...\"",
+    "ipd/mdp.py": {
+        "path": ROOT_DIR / "ipd" / "mdp.py",
+        "description": "Modelo MDP de memoria-1 (8×4), recolección empírica de frecuencias y solver Value Iteration de Bellman.",
+        "cli": "python3 -c \"import ipd.mdp as m; f=m.collect_frequency_table(m.build_training_pool()); b=m.solve_bellman(f.p_coop); ...\"",
         "cmd": [
             sys.executable,
             "-u",
             "-c",
             (
-                "import ipd_mdp as m; "
+                "import ipd.mdp as m; "
                 "f = m.collect_frequency_table(m.build_training_pool(), turns=200, repetitions=1, seed=42); "
                 "b = m.solve_bellman(f.p_coop, gamma=0.90); "
                 "print(f'Transiciones recolectadas: {f.total_transitions:,}'); "
@@ -1850,50 +1831,29 @@ EXECUTABLE_SCRIPTS: dict[str, dict[str, Any]] = {
         "est": "~1.5 s",
         "outputs": [],
     },
-    "agents.py": {
-        "path": ROOT_DIR / "agents.py",
-        "description": "Agentes Taller IV (CloudMiope, RulitoBellman), Agente Base (CDDC) y Mitcha (ForgettingTransitionRLAgent).",
-        "cli": "python3 (prueba rápida de EmpiricalPolicyAgent vs ForgettingTransitionRLAgent)",
+    "ipd/agents.py": {
+        "path": ROOT_DIR / "ipd" / "agents.py",
+        "description": "Las 6 generaciones del proyecto: Cloud, Rulito, Gary (Expectimax H=2 + Markov), Base CDDC, Mitcha (RL con olvido) y Jacinto (Safe UCB).",
+        "cli": "python3 (comparativa rápida de las generaciones frente a 5 rivales arquetípicos)",
         "cmd": [
             sys.executable,
             "-u",
             "-c",
             (
-                "import axelrod as axl, ipd_mdp as m, agents as ag\n"
-                "from plot_learning import CooperateThenDefect, ThreePhaseRival\n"
-                "f = m.collect_frequency_table(m.build_training_pool(), turns=200, repetitions=1, seed=42)\n"
-                "b = m.solve_bellman(f.p_coop, gamma=0.90)\n"
-                "rivals = [('TitForTat', axl.TitForTat), ('Defector', axl.Defector), ('Alternator', axl.Alternator), ('Cambio C->D', lambda: CooperateThenDefect(50)), ('3 Fases C-D-C', ThreePhaseRival)]\n"
-                "print(f'{\"Rival\":<16} {\"Base CDDC\":>10} {\"RL lam=1.0\":>12} {\"RL lam=0.90\":>12}')\n"
-                "print('-' * 54)\n"
-                "for nm, rfn in rivals:\n"
-                "    res = []\n"
-                "    for pl in [ag.EmpiricalPolicyAgent(b.policy), ag.ForgettingTransitionRLAgent(f.p_coop, initial_count=2.0, forgetting_factor=1.0), ag.ForgettingTransitionRLAgent(f.p_coop, initial_count=2.0, forgetting_factor=0.90)]:\n"
-                "        op = rfn()\n"
-                "        axl.Match((pl, op), turns=200, seed=42).play()\n"
-                "        res.append(m.compute_cumulative_avg_scores(pl.history, op.history)[-1])\n"
-                "    print(f'{nm:<16} {res[0]:>10.3f} {res[1]:>12.3f} {res[2]:>12.3f}')\n"
-            ),
-        ],
-        "est": "~2 s",
-        "outputs": [],
-    },
-    "generations.py": {
-        "path": CORE_DIR / "generations.py",
-        "description": "Implementación traceable de las 5 generaciones: Cloud (Miope), Rulito (1-Step), Expectimax H=2 + Markov (ref.), Base CDDC y Mitcha.",
-        "cli": "python3 (comparativa rápida de las 5 generaciones frente a 5 arquetipos)",
-        "cmd": [
-            sys.executable,
-            "-u",
-            "-c",
-            (
-                "import sys\n"
-                "sys.path.insert(0, 'taller5_web/core')\n"
-                "import axelrod as axl, ipd_mdp as m, generations as g\n"
+                "import axelrod as axl\n"
+                "import ipd.mdp as m, ipd.agents as ag\n"
+                "from ipd.rivals import CooperateThenDefect, ThreePhaseRival\n"
                 "f = m.collect_frequency_table(m.build_training_pool(), turns=200, repetitions=1, seed=42)\n"
                 "b = m.solve_bellman(f.p_coop, gamma=0.90, tol=1e-6, max_iter=2000)\n"
-                "gens = [('1. Cloud', g.CloudMiope), ('2. Rulito', g.RulitoBellman), ('3. Expectimax', lambda: g.ExpectimaxMarkovAgent(2, 0.90)), ('4. Base CDDC', lambda: g.EmpiricalPolicyAgent(b.policy)), ('5. Mitcha', lambda: g.ForgettingTransitionRLAgent(f.p_coop, initial_count=2.0, forgetting_factor=0.90))]\n"
-                "opps = [('TFT', axl.TitForTat), ('Grudger', axl.Grudger), ('Defector', axl.Defector), ('Altern.', axl.Alternator), ('C->D t50', lambda: g.CooperateThenDefect(50))]\n"
+                "gens = [\n"
+                "    ('1. Cloud', ag.CloudMiope),\n"
+                "    ('2. Rulito', ag.RulitoBellman),\n"
+                "    ('3. Gary H=2', lambda: ag.ExpectimaxMarkovAgent(2, 0.90)),\n"
+                "    ('4. Base CDDC', lambda: ag.EmpiricalPolicyAgent(b.policy)),\n"
+                "    ('5. Mitcha', lambda: ag.ForgettingTransitionRLAgent(f.p_coop, initial_count=2.0, forgetting_factor=0.90)),\n"
+                "    ('6. Jacinto', lambda: ag.SafeUCBForgettingRLAgent(f.p_coop, initial_count=2.0, forgetting_factor=0.90)),\n"
+                "]\n"
+                "opps = [('TFT', axl.TitForTat), ('Grudger', axl.Grudger), ('Defector', axl.Defector), ('Altern.', axl.Alternator), ('C->D t50', lambda: CooperateThenDefect(50))]\n"
                 "print(f'{\"Agente\":<15} ' + ' '.join(f'{o[0]:>9}' for o in opps))\n"
                 "print('-' * 68)\n"
                 "for an, af in gens:\n"
@@ -1908,10 +1868,84 @@ EXECUTABLE_SCRIPTS: dict[str, dict[str, Any]] = {
         "est": "~2 s",
         "outputs": [],
     },
-    "evolucion_agentes_taller5.ipynb": {
-        "path": ROOT_DIR / "evolucion_agentes_taller5.ipynb",
+    "ipd/rivals.py": {
+        "path": ROOT_DIR / "ipd" / "rivals.py",
+        "description": "Rivales sintéticos no estacionarios (CooperateThenDefect, ThreePhaseRival) y métricas de ventana móvil.",
+        "cli": "python3 -c \"from ipd.rivals import CooperateThenDefect, ThreePhaseRival; ...\"",
+        "cmd": [
+            sys.executable,
+            "-u",
+            "-c",
+            (
+                "import axelrod as axl\n"
+                "from ipd.mdp import compute_cumulative_avg_scores\n"
+                "from ipd.rivals import CooperateThenDefect, ThreePhaseRival\n"
+                "for r in [CooperateThenDefect(50), ThreePhaseRival()]:\n"
+                "    tft = axl.TitForTat()\n"
+                "    axl.Match((tft, r), turns=200, seed=42).play()\n"
+                "    print(f'{r.name:<22} vs TitForTat -> media={compute_cumulative_avg_scores(tft.history, r.history)[-1]:.3f} pts/ronda')\n"
+            ),
+        ],
+        "est": "~0.2 s",
+        "outputs": [],
+    },
+    "tests/test_ipd.py": {
+        "path": ROOT_DIR / "tests" / "test_ipd.py",
+        "description": "Suite oficial de pruebas unitarias: invariantes 8×4, Bellman (<=1e-6), Expectimax, olvido exponencial y Safe UCB.",
+        "cli": "python3 -m unittest discover -s tests -p 'test_*.py' -v",
+        "cmd": [
+            sys.executable,
+            "-u",
+            "-m",
+            "unittest",
+            "discover",
+            "-s",
+            str(ROOT_DIR / "tests"),
+            "-p",
+            "test_*.py",
+            "-v",
+        ],
+        "est": "~0.1 s",
+        "outputs": [],
+    },
+    "experiments/plot_learning.py": {
+        "path": ROOT_DIR / "experiments" / "plot_learning.py",
+        "description": "Simula rivales no estacionarios, imprime trazas en línea y genera curvas de adaptación RL.",
+        "cli": "python3 experiments/plot_learning.py",
+        "cmd": [sys.executable, "-u", str(ROOT_DIR / "experiments" / "plot_learning.py"), "--output-dir", "."],
+        "est": "~2 s",
+        "outputs": ["aprendizaje_olvido.png", "aprendizaje_detalle_rl.png"],
+    },
+    "experiments/run_experiment.py": {
+        "path": ROOT_DIR / "experiments" / "run_experiment.py",
+        "description": "Experimento completo: tabla empírica 8×4 (173,130 transiciones), Bellman, traza vs Defector y barrido λ en Axelrod 1980.",
+        "cli": "python3 experiments/run_experiment.py",
+        "cmd": [sys.executable, "-u", str(ROOT_DIR / "experiments" / "run_experiment.py"), "--output-dir", "."],
+        "est": "~10 s",
+        "outputs": ["resultados_experimento.png"],
+    },
+    "taller5_web/core/generations.py": {
+        "path": CORE_DIR / "generations.py",
+        "description": "Constructores de estrategias personalizadas de la web (CustomMemory1Agent, CustomPhaseRival) y sandbox AST.",
+        "cli": "python3 -c \"import generations as g; print(list(g.PYTHON_TEMPLATES))\"",
+        "cmd": [
+            sys.executable,
+            "-u",
+            "-c",
+            (
+                "import generations as g\n"
+                "for key, tpl in g.PYTHON_TEMPLATES.items():\n"
+                "    cls, name = g.compile_custom_python_strategy(tpl['code'])\n"
+                "    print(f'[OK] {key:<20} -> {name}')\n"
+            ),
+        ],
+        "est": "~0.2 s",
+        "outputs": [],
+    },
+    "notebooks/evolucion_agentes_taller5.ipynb": {
+        "path": ROOT_DIR / "notebooks" / "evolucion_agentes_taller5.ipynb",
         "description": "Notebook reproducible oficial del Taller 5 con todas las celdas de código, Value Iteration <=1e-6 y figuras.",
-        "cli": "jupyter nbconvert --execute evolucion_agentes_taller5.ipynb",
+        "cli": "jupyter nbconvert --execute notebooks/evolucion_agentes_taller5.ipynb",
         "cmd": None,
         "est": "Notebook",
         "outputs": ["resultados_experimento.png", "aprendizaje_olvido.png", "aprendizaje_detalle_rl.png"],
@@ -1990,7 +2024,9 @@ def _append_script_output(job: dict[str, Any], text: str) -> None:
 def _run_script_process(cmd, workspace: Path, cancel: threading.Event, on_output) -> tuple[str, int]:
     env = dict(os.environ)
     env.update(PYTHONUNBUFFERED="1", MPLBACKEND="Agg")
-    env["PYTHONPATH"] = os.pathsep.join(filter(None, (str(CORE_DIR), env.get("PYTHONPATH"))))
+    env["PYTHONPATH"] = os.pathsep.join(
+        filter(None, (str(ROOT_DIR), str(CORE_DIR), env.get("PYTHONPATH")))
+    )
     for key in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "NUMEXPR_NUM_THREADS"):
         env[key] = "1"
     proc = subprocess.Popen(
@@ -2039,7 +2075,7 @@ def _run_script_process(cmd, workspace: Path, cancel: threading.Event, on_output
 
 def get_script_output(name: str) -> Path:
     generated = _SCRIPT_OUTPUT_DIR / name
-    return generated if generated.is_file() else ROOT_DIR / name
+    return generated if generated.is_file() else ROOT_DIR / "assets" / "figures" / name
 
 
 def _publish_script_outputs(workspace: Path, script_id: str, outputs: list[str]) -> list[dict[str, str]]:
@@ -2098,8 +2134,6 @@ def start_script_job(script_id: str) -> dict[str, Any]:
             _SCRIPT_OUTPUT_DIR.mkdir(mode=0o700, exist_ok=True)
             with tempfile.TemporaryDirectory(prefix=".ipd-script-", dir=_SCRIPT_OUTPUT_DIR) as tmp:
                 workspace = Path(tmp)
-                for source in ROOT_DIR.glob("*.py"):
-                    shutil.copyfile(source, workspace / source.name)
                 if cancel.is_set():
                     status = "stopped"
                 else:
@@ -2177,10 +2211,10 @@ def run_unit_tests_live() -> dict[str, Any]:
 
 
 def _run_unit_tests_live() -> dict[str, Any]:
-    """Run core/test_ipd.py live via unittest and return structured test results."""
+    """Run tests/test_ipd.py live via unittest and return structured test results."""
     t0 = time.time()
     loader = unittest.TestLoader()
-    suite = loader.discover(start_dir=str(CORE_DIR), pattern="test_ipd.py")
+    suite = loader.discover(start_dir=str(ROOT_DIR / "tests"), pattern="test_ipd.py")
     buf = io.StringIO()
     runner = unittest.TextTestRunner(stream=buf, verbosity=2)
     result = runner.run(suite)

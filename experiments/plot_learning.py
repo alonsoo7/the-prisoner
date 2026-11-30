@@ -1,17 +1,26 @@
-"""Generate detailed online learning curves for the forgetting-factor MDP agent."""
+"""Curvas detalladas de aprendizaje online ante rivales no estacionarios (Mitcha, Taller 5)."""
 
+from __future__ import annotations
+
+import argparse
+import sys
 from pathlib import Path
+
 import matplotlib
 
 matplotlib.use("Agg")
+import axelrod as axl
 import matplotlib.pyplot as plt
+import numpy as np
 from matplotlib.colors import ListedColormap
 from matplotlib.patches import Patch
-import numpy as np
-import axelrod as axl
 
-from agents import EmpiricalPolicyAgent, ForgettingTransitionRLAgent
-from ipd_mdp import (
+ROOT_DIR = Path(__file__).resolve().parents[1]
+if str(ROOT_DIR) not in sys.path:
+    sys.path.insert(0, str(ROOT_DIR))
+
+from ipd.agents import EmpiricalPolicyAgent, ForgettingTransitionRLAgent
+from ipd.mdp import (
     ACTION_C,
     ACTION_D,
     ACTION_LABELS,
@@ -26,51 +35,7 @@ from ipd_mdp import (
     compute_cumulative_avg_scores,
     solve_bellman,
 )
-
-
-class CooperateThenDefect(axl.Player):
-    """Non-stationary test rival: cooperates for switch_turn rounds, then defects."""
-
-    name = "CooperateThenDefect"
-
-    def __init__(self, switch_turn: int = 50):
-        super().__init__()
-        self.switch_turn = switch_turn
-
-    def strategy(self, opponent: axl.Player) -> axl.Action:
-        return C if len(self.history) < self.switch_turn else D
-
-
-class ThreePhaseRival(axl.Player):
-    """Non-stationary rival: cooperates (1..60), defects (61..130), cooperates (131..200)."""
-
-    name = "ThreePhaseRival"
-
-    def strategy(self, opponent: axl.Player) -> axl.Action:
-        turn_idx = len(self.history)
-        if turn_idx < 60:
-            return C
-        if turn_idx < 130:
-            return D
-        return C
-
-
-def rolling_round_scores(
-    my_history: list[axl.Action],
-    opp_history: list[axl.Action],
-    window: int = 15,
-) -> list[float]:
-    """Compute rolling mean points per round over the last `window` turns."""
-    round_pts = [
-        PAYOFF[(ACTION_C if a == C else ACTION_D, ACTION_C if o == C else ACTION_D)]
-        for a, o in zip(my_history, opp_history)
-    ]
-    avgs: list[float] = []
-    for idx in range(len(round_pts)):
-        start = max(0, idx - window + 1)
-        slice_pts = round_pts[start : idx + 1]
-        avgs.append(sum(slice_pts) / len(slice_pts))
-    return avgs
+from ipd.rivals import CooperateThenDefect, ThreePhaseRival, rolling_round_scores
 
 
 def play_and_trace(
@@ -123,8 +88,20 @@ def print_online_trace(
         )
 
 
-def main() -> None:
-    """Build frequency table, trace forgetting-factor learning curves, and save figure."""
+def main(output_dir: Path | None = None) -> None:
+    """Construye la tabla de frecuencias, traza curvas de aprendizaje con olvido y guarda figuras."""
+    if output_dir is None:
+        parser = argparse.ArgumentParser(description="Curvas de aprendizaje online (Mitcha).")
+        parser.add_argument(
+            "--output-dir",
+            type=Path,
+            default=ROOT_DIR / "assets" / "figures",
+            help="Directorio donde guardar aprendizaje_olvido.png y aprendizaje_detalle_rl.png",
+        )
+        args = parser.parse_args()
+        output_dir = args.output_dir
+    output_dir.mkdir(parents=True, exist_ok=True)
+
     gamma = 0.90
     initial_count = 2.0
     default_lambda = 0.90
@@ -309,7 +286,7 @@ def main() -> None:
     )
 
     plt.tight_layout()
-    out_path = Path(__file__).resolve().parent / "aprendizaje_olvido.png"
+    out_path = output_dir / "aprendizaje_olvido.png"
     fig.savefig(out_path, dpi=160, bbox_inches="tight")
     plt.close(fig)
     print(f"\nGrafico de aprendizaje guardado en: {out_path}")
@@ -318,6 +295,7 @@ def main() -> None:
         prior_p=freq.p_coop,
         base_policy=bellman0.policy,
         alternator_agent=rival_runs["Alternator"][0],
+        output_dir=output_dir,
         initial_count=initial_count,
         default_lambda=default_lambda,
         gamma=gamma,
@@ -328,6 +306,7 @@ def save_detailed_rl_figure(
     prior_p: dict[tuple[int, int], float],
     base_policy: list[int],
     alternator_agent: ForgettingTransitionRLAgent,
+    output_dir: Path,
     initial_count: float = 2.0,
     default_lambda: float = 0.90,
     gamma: float = 0.90,
@@ -469,7 +448,7 @@ def save_detailed_rl_figure(
                 txt_color = "white" if val > 0.55 else "black"
                 ax_m.text(c, r, f"{val:.2f}", ha="center", va="center", fontsize=7.2, color=txt_color)
 
-    out_path = Path(__file__).resolve().parent / "aprendizaje_detalle_rl.png"
+    out_path = output_dir / "aprendizaje_detalle_rl.png"
     fig.savefig(out_path, dpi=150, bbox_inches="tight")
     plt.close(fig)
     print(f"Grafico detallado RL guardado en: {out_path}")

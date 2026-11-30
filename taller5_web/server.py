@@ -18,6 +18,8 @@ CORE_DIR = APP_DIR / "core"
 STATIC_DIR = APP_DIR / "static"
 ROOT_DIR = APP_DIR.parent
 
+if str(ROOT_DIR) not in sys.path:
+    sys.path.insert(0, str(ROOT_DIR))
 if str(CORE_DIR) not in sys.path:
     sys.path.insert(0, str(CORE_DIR))
 
@@ -122,13 +124,13 @@ class Taller5Handler(BaseHTTPRequestHandler):
                 self._send_file(STATIC_DIR / "index.html")
                 return
             if path == "/taller.pdf":
-                self._send_file(ROOT_DIR / "taller.pdf")
+                self._send_file(ROOT_DIR / "docs" / "taller5_mitcha.pdf")
                 return
             if path == "/gary.pdf":
-                self._send_file(ROOT_DIR / "gary_expectimax.pdf")
+                self._send_file(ROOT_DIR / "docs" / "gary_expectimax.pdf")
                 return
             if path == "/api/download-notebook":
-                nb_path = ROOT_DIR / "evolucion_agentes_taller5.ipynb"
+                nb_path = ROOT_DIR / "notebooks" / "evolucion_agentes_taller5.ipynb"
                 if not nb_path.exists():
                     self._send_json({"error": "Notebook no encontrado"}, status=HTTPStatus.NOT_FOUND)
                     return

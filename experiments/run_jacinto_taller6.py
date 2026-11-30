@@ -1,24 +1,41 @@
 #!/usr/bin/env python3
-"""
-Benchmark completo para Jacinto (Taller 6 — Propuesta Híbrida: RL Olvido + Safe UCB)
-comparado con Mitcha (5. RL Olvido) y Gary (3. Expectimax H=4 + Markov).
+"""Benchmark comparativo de Jacinto (Taller 6 — RL con Olvido + Exploración Segura UCB)
+frente a Mitcha (Taller 5 — RL con Olvido sin exploración explícita).
 """
 
+from __future__ import annotations
+
+import argparse
 import json
+import sys
 import time
-import numpy as np
+from pathlib import Path
+
 import matplotlib
+
 matplotlib.use("Agg")
-import matplotlib.pyplot as plt
 import axelrod as axl
+import matplotlib.pyplot as plt
+import numpy as np
 
-from ipd_mdp import C, D, build_training_pool, collect_frequency_table
-from agents import ForgettingTransitionRLAgent, SafeUCBForgettingRLAgent
-from plot_learning import CooperateThenDefect, ThreePhaseRival
-from run_tournaments_10seeds_and_harper import SEEDS_10, run_tournament_10_seeds
+ROOT_DIR = Path(__file__).resolve().parents[1]
+if str(ROOT_DIR) not in sys.path:
+    sys.path.insert(0, str(ROOT_DIR))
+
+from experiments.run_tournaments import SEEDS_10, run_tournament_10_seeds
+from ipd.agents import ForgettingTransitionRLAgent, SafeUCBForgettingRLAgent
+from ipd.mdp import build_training_pool, collect_frequency_table
+from ipd.rivals import CooperateThenDefect, ThreePhaseRival
 
 
-def main():
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Evaluación de Jacinto (Taller 6).")
+    parser.add_argument("--data-dir", type=Path, default=ROOT_DIR / "data")
+    parser.add_argument("--output-dir", type=Path, default=ROOT_DIR / "assets" / "figures")
+    args = parser.parse_args()
+    args.data_dir.mkdir(parents=True, exist_ok=True)
+    args.output_dir.mkdir(parents=True, exist_ok=True)
+
     t0 = time.time()
     freq = collect_frequency_table(build_training_pool(), turns=200, repetitions=1, seed=42)
     p0 = freq.p_coop
@@ -132,8 +149,8 @@ def main():
         "harper_10seeds": {k: v for k, v in jac_h10.items() if k not in ("seed_scores", "seed_ranks")},
         "mega_tournament": {"rank": jac_mega_rank, "total": len(mega_players), "mean_score": jac_mega_score},
     }
-    with open("jacinto_taller6_results.json", "w") as f:
-        json.dump(out, f, indent=2)
+    out_json = args.data_dir / "jacinto_taller6_results.json"
+    out_json.write_text(json.dumps(out, indent=2), encoding="utf-8")
 
     # Plot fig_jacinto_taller6.png (2x2)
     fig, axes = plt.subplots(2, 2, figsize=(13.5, 8.0))
@@ -197,9 +214,10 @@ def main():
     ax.grid(True, linestyle=":", alpha=0.5)
 
     plt.tight_layout(rect=[0, 0, 1, 0.95])
-    plt.savefig("fig_jacinto_taller6.png", dpi=170)
+    out_fig = args.output_dir / "fig_jacinto_taller6.png"
+    plt.savefig(out_fig, dpi=170)
     plt.close(fig)
-    print(f"[OK] Completado en {time.time() - t0:.1f}s. Figura fig_jacinto_taller6.png guardada.")
+    print(f"[OK] Completado en {time.time() - t0:.1f}s. Figura guardada en {out_fig}.")
 
 
 if __name__ == "__main__":
