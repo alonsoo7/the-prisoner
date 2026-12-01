@@ -2,7 +2,7 @@
 
 Repositorio oficial del proyecto semestral de **TEL-351 · Agentes Inteligentes**, dedicado al modelado formal, planificación y **Aprendizaje por Refuerzo Online basado en Procesos de Decisión de Markov (MDP)** sobre el **Dilema del Prisionero Iterado (IPD)**.
 
-El proyecto traza una progresión metodológica completa a través de **seis generaciones de agentes** —desde prototipos frecuentistas miopes y búsqueda en árboles *Expectimax* con clausura de Markov hasta aprendizaje en línea con factor de olvido exponencial (**Mitcha**) y exploración segura UCB (**Jacinto**)— junto con un **laboratorio web interactivo** desplegable vía Docker.
+El proyecto traza una progresión metodológica completa a través de **seis generaciones de agentes** —desde prototipos frecuentistas miopes y búsqueda en árboles *Expectimax* con clausura de Markov hasta aprendizaje en línea con factor de olvido exponencial (**Mitcha**)— junto con un **laboratorio web interactivo** desplegable vía Docker.
 
 ### Enlaces rápidos
 - **Laboratorio web interactivo en vivo:** [https://ajta.tech/ipd/](https://ajta.tech/ipd/)
@@ -24,7 +24,6 @@ Resultados verificados sobre **10 semillas independientes (`seeds 0..9`, 200 ron
 | **III** | `ExpectimaxMarkovAgent` (*Gary*) | Árbol Expectimax ($H=2$) + hojas Markov TFT | **`#1/16`** (`2.692 ± 0.065`, 90% #1) | **`#3/37`** (`2.854`) | **`#8/171`** (`2.877`) | Referencia de búsqueda explícita (16 hojas) con cierre estacionario. |
 | **IV** | `EmpiricalPolicyAgent` (*Base CDDC*) | MDP $8\times 4$ fijo offline ($T_0$ + Bellman) | `#4/16` (`2.544 ± 0.017`) | `#20/37` (`2.579`) | `#99/171` (`2.576`) | Emerge *Win-Stay, Lose-Shift* ($\pi_0 = \mathrm{CDDC}$), vulnerable a `Defector`. |
 | **V** | `ForgettingTransitionRLAgent` (*Mitcha*) | **RL Online MDP $8\times 4$ con olvido** ($n_0=2, \lambda=0.90$) | **`#1/16`** (`2.650 ± 0.018`, **100% #1**) | `#15/37` (`2.685`) | `#21/171` (`2.795`) | **+78 puestos** sobre Base CDDC; plasticidad permanente ($\eta_k \ge 0.10$). |
-| **VI** | `SafeUCBForgettingRLAgent` (*Jacinto*) | RL con olvido + compuerta *Safe UCB* ($c=1.5$) | **`#1/16`** (protege `CC`) | Top mitad | Top quintil | Explora estados sub-visitados sin romper cooperación mutua en `CC`. |
 
 ---
 
@@ -54,7 +53,6 @@ the-prisoner/
 │   ├── run_experiment.py                  # Tabla empírica (173,130 transiciones), Bellman, traza vs Defector y barrido λ
 │   ├── plot_learning.py                   # Curvas de adaptación en línea frente a rivales cambiantes (2 y 3 fases)
 │   ├── run_tournaments.py                 # Evaluación multi-semilla: Axelrod 1980, Harper (2017) y Mega-Torneo
-│   └── run_jacinto_taller6.py             # Benchmark de exploración segura UCB (Jacinto vs Mitcha, Taller VI)
 │
 ├── tests/
 │   └── test_ipd.py                        # Suite de 10 pruebas unitarias (MDP, Bellman <= 1e-6, olvido, Gary y Jacinto)
