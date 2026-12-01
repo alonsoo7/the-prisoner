@@ -146,13 +146,6 @@ $$T_k[(s, a), s'] = (1 - \eta_k) \, T_{k-1}[(s, a), s'] + \eta_k \, \mathbb{I}(s
 
 ![Curvas de aprendizaje online con olvido exponencial](assets/figures/aprendizaje_olvido.png)
 
-### 6. `SafeUCBForgettingRLAgent` ("Jacinto") — Etapa VI (Taller VI)
-- Extiende a **Mitcha** añadiendo exploración dirigida *Upper Confidence Bound* (UCB) para escapar de óptimos locales en contextos poco visitados (por ejemplo, frente a `Alternator`), sin destruir alianzas cooperativas:
-  - **Compuerta de exploración segura (*Safe Exploration Gate*):** si $s = \mathrm{CC}$ y $\hat{P}_t(O_t = C \mid \mathrm{CC}, C) \ge 0.85$, bloquea cualquier exploración y sigue estrictamente $\pi_t[\mathrm{CC}]$.
-  - **Selección UCB fuera de cooperación estable:** elige $\arg\max_{a} \bigl[ Q_t^*(s, a) + c \sqrt{\ln(t+1) / (1 + N_t(s, a))} \bigr]$.
-
----
-
 ## Uso rápido desde Python
 
 ```python
